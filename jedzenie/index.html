@@ -1196,6 +1196,9 @@ const BFZ_DEF = { lo: 11, mid: 13, hi: 16 }, BF_UP = 100;
 // kaloriach). Tempo docelowe (settings.rate, kg/mies.) przy celu tłuszczu; powyżej maleje do 0 przy górnej granicy, poniżej rośnie do ×1,5.
 // W celu: kcal ±5%, składniki ±10% (tempo wagi: ±ADJ.tol kg/mies.); dalej — znacznie powyżej / poniżej
 const TOL = { k: 0.05, g: 0.1 };
+// Wyrównanie skoków (opcja): odchylenie zamkniętego dnia (zjedzone − cel) oddawane po równo w kolejnych n dniach;
+// dzień z wpisami poniżej 60% celu traktowany jako niepełny (pominięty); najwyżej ±cap kcal na dzień; dzień postu bez wyrównania
+const CARRY = { n: 7, min: 3, max: 14, cap: 300, part: 0.6 };
 const ADJ = { every: 14, after: 28, win: 28, tol: 0.25, step: 100, max: 400, minN: 4, minSpan: 20 }, RATE_DEF = 0.5, RATE_UP = 1.5;
 
 /* ---------- Pomocnicze ---------- */
@@ -1297,11 +1300,11 @@ try {
 if (!S.settings.targets) S.settings.targets = {};
 if (!S.settings.slots) S.settings.slots = {};
 if (!S.settings.customSlots) S.settings.customSlots = [];
-let PB = null, KG = null; // średnie z zegarka i pomiary wagi — liczone raz na render
+let PB = null, KG = null, CY = null; // średnie z zegarka i pomiary wagi — liczone raz na render
 const dump = () => JSON.stringify({ v: 1, days: S.days, foods: S.foods, settings: S.settings });
 let saveT = null;
 function persist() {
-  PB = KG = null;
+  PB = KG = CY = null;
   clearTimeout(saveT);
   saveT = setTimeout(() => {
     saveT = null;
@@ -1453,7 +1456,7 @@ function renderHeader() {
   $('#tabs').innerHTML = VIEWS.map(([id, n]) => `<button type="button" class="tab" data-go="${id}" ${S.view === id ? 'aria-current="page"' : ''}>${n}</button>`).join('');
 }
 function render(keepScroll) {
-  PB = KG = null;
+  PB = KG = CY = null;
   S.view = currentView();
   if (S.follow) S.date = todayISO();
   renderHeader();
@@ -1534,9 +1537,42 @@ function plusAt(type, plan, f) {
 function goalOf(d, date) {
   const ty = T(d.type), burn = burnOf(d, date), x = bodyAt(date), r = refBody();
   const plus = plusAt(d.type, ty.plus, x.f), zone = plus === ty.plus ? 0 : x.f.bf > bfSet().mid ? 1 : -1;
-  const adj = d.type === 'post' ? 0 : adjK(date), kcal = Math.max(0, burn + plus + adj);
+  const adj = d.type === 'post' ? 0 : adjK(date), carry = d.type === 'post' ? 0 : carryAt(date), kcal = Math.max(0, burn + plus + adj + carry);
   const b = Math.round(ty.b * x.lbm / r.lbm), t = Math.round(ty.t * x.kg / r.kg);
-  return { kcal, b, t, w: Math.max(0, (kcal - b * 4 - t * 9) / 4), burn, plus, adj, plan: ty.plus, zone, bf: x.f.bf };
+  return { kcal, b, t, w: Math.max(0, (kcal - b * 4 - t * 9) / 4), burn, plus, adj, carry, plan: ty.plus, zone, bf: x.f.bf };
+}
+// Wyrównanie: ustawienia (settings.carry = {on, n, from}); from — dzień włączenia: wcześniejsze dni nie dostają wyrównania
+const carrySet = () => ({ n: CARRY.n, ...(S.settings.carry || {}) });
+// Odchylenie zamkniętego dnia od jego celu (z wyrównaniem) — null, gdy dzień trwa, bez wpisów albo niepełny
+function devOf(date) {
+  if (!CY || CY.today !== todayISO()) CY = { today: todayISO(), dev: {}, c: {} };
+  if (date in CY.dev) return CY.dev[date];
+  let v = null;
+  const d = S.days[date] && dayOf(date); // dayOf — poprawia nieznany rodzaj dnia
+  if (date < CY.today && d && d.items.some(e => e.ok)) {
+    const e = eatenOf(d).k, g = goalOf(d, date).kcal;
+    if (e >= g * CARRY.part) v = e - g;
+  }
+  return (CY.dev[date] = v);
+}
+function carryAt(date) {
+  const c = carrySet();
+  if (!c.on || !c.from || date < c.from) return 0;
+  if (!CY || CY.today !== todayISO()) CY = { today: todayISO(), dev: {}, c: {} };
+  if (date in CY.c) return CY.c[date];
+  CY.c[date] = 0; // ochrona przed pętlą
+  let sum = 0;
+  for (let i = 1; i <= c.n; i++) { const v = devOf(addD(date, -i)); if (v) sum += v; }
+  const r = Math.max(-CARRY.cap, Math.min(CARRY.cap, Math.round(-sum / c.n / 10) * 10));
+  return (CY.c[date] = r);
+}
+// Ile jeszcze zostało do wyrównania od danego dnia (dodatnie = zjedzone ponad cel, do oddania)
+function carryLeft(date) {
+  const c = carrySet();
+  if (!c.on) return 0;
+  let left = 0;
+  for (let i = 1; i <= c.n; i++) { const v = devOf(addD(date, -i)); if (v) left += v * (c.n - i + 1) / c.n; }
+  return Math.round(left);
 }
 // Tempo zmiany na miesiąc: prosta przez pomiary z 28 dni do danego dnia (min. 4 pomiary rozłożone na ≥ 20 dni);
 // f = 'kg' (masa), 'bf' (% tłuszczu, w punktach) albo 'lbm' (masa beztłuszczowa z dni z oboma pomiarami)
@@ -1679,7 +1715,7 @@ function daySumHTML(d, date) {
     `<table class="mt"><thead><tr><th></th><th>Zjedzone</th><th>Cel</th><th>Energii</th></tr></thead><tbody>` +
     row('kcal', 'k', '') + row('Białko', 'b', ' g', 4) + row('Tłuszcz', 't', ' g', 9) + row('Węglowodany', 'w', ' g', 4) +
     `</tbody></table>` +
-    kvs(kv('Cel', k0(g.kcal), `wydatek${pm(g.plus)}${g.adj ? pm(g.adj, 'korekta') : ''}${g.zone ? ` · tł. ${kgFmt(g.bf)}%` : ''}`, 1) +
+    kvs(kv('Cel', k0(g.kcal), `wydatek${pm(g.plus)}${g.adj ? pm(g.adj, 'korekta') : ''}${g.carry ? pm(g.carry, 'wyrównanie') : ''}${g.zone ? ` · tł. ${kgFmt(g.bf)}%` : ''}`, 1) +
       kv('Wydatek', k0(g.burn), d.burn != null ? 'z zegarka' : `domyślny: ${k0(baseAt(date))}${pm(act)} aktywność`) +
       `<dt>Zegarek</dt><dd><label class="gin"><input data-burn="${date}" inputmode="numeric" autocomplete="off" placeholder="—" value="${d.burn != null ? d.burn : ''}" aria-label="Wydatek z zegarka w kcal"></label></dd><dd>kcal · puste = domyślny</dd>` +
       kv('Bilans', sgn(bal), date === today ? 'dzień trwa' : '') +
@@ -1800,7 +1836,9 @@ function planHTML(dates, prev, m) {
     kv('Wydatek', k0(burn), burnSrc(nw, n)) +
     kv(plus < 0 ? 'Deficyt' : 'Nadwyżka', sgn(plus), `${sgn(plus / n)} / dzień ≈ ${kgTxt(plus / 7700)} kg`);
   if (nd) r += kv(nr ? 'Dotąd' : 'Zjedzone', k0(de), `${celTxt(k0(dg), mark(de, dg, TOL.k))} (${sgn(de - dg)}) · ${nd} ${dniTxt(nd)}`);
-  if (nr && nd) {
+  const co = carrySet().on;
+  if (co && nr) { const ct = carryAt(today), cl = carryLeft(today); r += kv('Wyrównanie', ct ? sgn(ct) : '0', `/ dzień od dziś · do wyrównania ${sgn(cl)} w ${carrySet().n} dni`, 1); }
+  if (nr && nd && !co) {
     // różnica z minionych dni rozłożona po równo na dziś i resztę okresu — dopisek do celu każdego dnia
     const corr = (dg - de) / nr;
     r += nr === 1 ? kv('Cel dziś', `~${k0(Math.max(0, rg + corr))}`, `zamiast ${k0(rg)}${et ? ` · zostało ~${k0(Math.max(0, rg + corr - et))}` : ''}`, 1)
@@ -1944,6 +1982,11 @@ function settingsHTML() {
       `<input inputmode="decimal" autocomplete="off" data-rate="1" value="${rateFmt(rateSet())}" aria-label="Przyrost wagi przy celu tłuszczu, kg na miesiąc">` +
       `<input inputmode="text" autocomplete="off" data-adj="1" value="${adjK() > 0 ? '+' : ''}${adjK()}" aria-label="Korekta z wagi, kcal na dzień">` +
       `<label class="chk"><input type="checkbox" data-adjon="1" ${S.settings.adjOff ? '' : 'checked'} aria-label="Korekta z wagi automatycznie"></label></div>` +
+    `<div class="tg"><span></span><span class="h"></span><span class="h">dni</span><span class="h">wł.</span>` +
+      `<span>Wyrównuj skoki<small>${carrySet().on ? `dziś ${sgn(carryAt(todayISO()))} · do wyrównania ${sgn(carryLeft(todayISO()))}` : 'np. weekend ponad cel'}</small></span><span></span>` +
+      `<input inputmode="numeric" autocomplete="off" data-carryn="1" value="${carrySet().n}" aria-label="Wyrównanie: w ilu dniach">` +
+      `<label class="chk"><input type="checkbox" data-carryon="1" ${carrySet().on ? 'checked' : ''} aria-label="Wyrównuj skoki w kolejnych dniach"></label></div>` +
+    `<p>Wyrównanie: to, co zjesz ponad cel (albo poniżej) w zamkniętym dniu, odejmuje się (dodaje) po równo w kolejnych dniach — np. +700 przy 7 dniach to −100 przez tydzień. Najwyżej ±${CARRY.cap} kcal na dzień, bez dnia postu; dni z wpisami poniżej 60% celu (niepełne) są pomijane. Liczy się od dnia włączenia, z odchyleniami z ostatnich dni.</p>` +
     `<p>${weightTxt()}</p>` +
     `<p>${adjTxt()}</p>` +
     `<div class="tg"><span></span>${TG_FIELDS.map(([, l]) => `<span class="h">${l}</span>`).join('')}` +
@@ -2556,6 +2599,16 @@ document.addEventListener('change', ev => {
   if (t.dataset && t.dataset.adj) {
     const v = parseInt(t.value.replace(/[−–]/, '-').replace('+', '').trim() || '0', 10);
     if (v >= -1000 && v <= 1000) { setAdj(Math.round(v / 10) * 10); persist(); }
+    render(true); return;
+  }
+  if (t.dataset && t.dataset.carryon) {
+    const c = S.settings.carry = S.settings.carry || {};
+    if (t.checked) { c.on = true; c.from = todayISO(); } else { delete c.on; delete c.from; }
+    persist(); render(true); return;
+  }
+  if (t.dataset && t.dataset.carryn) {
+    const v = parseInt(t.value, 10);
+    if (v >= CARRY.min && v <= CARRY.max) { (S.settings.carry = S.settings.carry || {}).n = v; persist(); }
     render(true); return;
   }
   if (t.dataset && t.dataset.adjon) { if (t.checked) { delete S.settings.adjOff; runAdj(); } else S.settings.adjOff = true; persist(); render(true); return; }
