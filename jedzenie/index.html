@@ -1886,7 +1886,7 @@ function monthHTML() {
       `<span class="n">${dm(dates[0])} – ${dm(dates[dates.length - 1])}<small>${st.n ? `${st.n} ${dniTxt(st.n)}` : ''}</small></span>` +
       `<span class="v"><small>śr.</small> ${st.n ? k0(avg) : '—'} <small>/</small> ${pill(k0(goal), st.n ? st.s('k') : '')}</span>` +
       `<span class="bar"><i class="${st.n ? cls(st.s('k')).trim() : ''}" style="width:${pct(avg, goal)}%"></i></span>` +
-      `<span class="pb">${st.n ? `B ${g0(st.b / st.n)}/${pill(g0(st.gb / st.n), st.s('b'))} · T ${g0(st.t / st.n)} · W ${g0(st.w / st.n)} · bilans ${sgn(st.k - st.burn)}<br>` : ''}` +
+      `<span class="pb">${st.n ? `B ${g0(st.b / st.n)}/${pill(g0(st.gb / st.n), st.s('b'))} · T ${g0(st.t / st.n)} · W ${g0(st.w / st.n)} · bilans ${sgn(st.k - st.burn)} · od celu ${sgn(st.k - st.gk)}${st.today ? ' (z dziś)' : ''}<br>` : ''}` +
       `${celTxt(k0(wg))} · wyd. ${k0(wb)}${wn ? ` (zegarek ${wn}/${dates.length})` : ''}${wk.length ? ` · ${kgFmt(wk.reduce((a, x) => a + x, 0) / wk.length)} kg` : ''}${wf.length ? ` · ${kgFmt(wf.reduce((a, x) => a + x, 0) / wf.length)}%` : ''}</span></button>`;
   }
   return h + statsHTML(stats(all));
