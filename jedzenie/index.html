@@ -1814,7 +1814,7 @@ function weekHTML() {
       `<span class="n">${DS[parseD(date).getDay()]} ${dm(date)}<small>${esc(TYPES[d.type].n)}</small></span>` +
       `<span class="v">${has ? k0(e.k) : '—'} <small>/</small> ${pill(k0(g.kcal), sk)}</span>` +
       `<span class="bar"><i class="${cls(sk).trim()}" style="width:${pct(e.k, g.kcal)}%"></i></span>` +
-      `<span class="pb">${[...(has ? [`B ${g0(e.b)}/${pill(g0(g.b), sb)}`, `T ${g0(e.t)}`, `W ${g0(e.w)}`, `bilans ${sgn(e.k - g.burn)}${date === today ? ' (trwa)' : ''}`] : [date < today ? 'brak wpisów' : plusTxt(g.plus)]),
+      `<span class="pb">${[...(has ? [`B ${g0(e.b)}/${pill(g0(g.b), sb)}`, `T ${g0(e.t)}`, `W ${g0(e.w)}`, `bilans ${sgn(e.k - g.burn)}${date === today ? ' (trwa)' : ''}`, (date >= today && e.k < g.kcal ? `zostało ${k0(g.kcal - e.k)}` : `od celu ${sgn(e.k - g.kcal)}`)] : [date < today ? 'brak wpisów' : plusTxt(g.plus)]),
         d.burn != null ? `wyd. ${k0(d.burn)} zegarek` : `wyd. ~${k0(g.burn)}`, ...(d.kg ? [`${kgFmt(d.kg)} kg`] : []), ...(d.bf ? [`${kgFmt(d.bf)}%`] : [])].join(' · ')}</span></button>`;
   }
   h += statsHTML(stats(dates));
